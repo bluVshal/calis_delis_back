@@ -61,56 +61,86 @@ function random(seed) {
 
 const SAMPLE_NAMES = ['Anjali R.', 'Kevin L.', 'Marie-Claire D.', 'Yusuf B.', 'Priya S.', 'Jean-Marc T.', 'Aisha M.', 'Li Wei C.']
 
+/**
+ * Inserts many rows with one statement: each column is sent as an array and
+ * unnest() turns the arrays back into rows. One round trip per table instead
+ * of one per row, which matters when the database is a continent away.
+ * `columns` maps each column name to [postgres type, values].
+ */
+async function insertMany(client, table, columns) {
+  const names = Object.keys(columns)
+  if (columns[names[0]][1].length === 0) return
+  const arrays = names.map((n, i) => `$${i + 1}::${columns[n][0]}[]`)
+  await client.query(
+    `INSERT INTO ${table} (${names.join(', ')}) SELECT * FROM unnest(${arrays.join(', ')})`,
+    names.map((n) => columns[n][1]),
+  )
+  // Ids were chosen here, so move the table's id counter past them.
+  if (names.includes('id')) {
+    await client.query(`SELECT setval(pg_get_serial_sequence('${table}', 'id'), (SELECT max(id) FROM ${table}))`)
+  }
+}
+
+const column = (rows, key) => rows.map((r) => r[key])
+
 /** Fills an empty database with products, pickup slots and sample orders. */
 export async function seed(client, now = new Date()) {
   const today = localDate(now)
 
-  const products = []
-  for (const p of PRODUCTS) {
-    const { rows } = await client.query(
-      `INSERT INTO products (slug, name, description, category, price_cents, image_url, daily_limit, lead_time_hours, active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, slug, category, price_cents, daily_limit, active`,
-      [p.slug, p.name, p.description, p.category, p.price, `/products/${p.slug}.svg`, p.limit, p.lead, !p.seasonal || isFestive(now)],
-    )
-    // The nightly reset takes seasonal items off the menu once the season ends.
-    if (rows[0].active) products.push(rows[0])
-  }
+  // The tables are brand new, so ids can be numbered here, starting at 1.
+  // The nightly reset takes seasonal items off the menu once the season ends.
+  const allProducts = PRODUCTS.map((p, i) => ({
+    ...p, id: i + 1, price_cents: p.price, daily_limit: p.limit, active: !p.seasonal || isFestive(now),
+  }))
+  await insertMany(client, 'products', {
+    id: ['int', column(allProducts, 'id')],
+    slug: ['text', column(allProducts, 'slug')],
+    name: ['text', column(allProducts, 'name')],
+    description: ['text', column(allProducts, 'description')],
+    category: ['text', column(allProducts, 'category')],
+    price_cents: ['int', column(allProducts, 'price')],
+    image_url: ['text', allProducts.map((p) => `/products/${p.slug}.svg`)],
+    daily_limit: ['int', column(allProducts, 'limit')],
+    lead_time_hours: ['int', column(allProducts, 'lead')],
+    active: ['boolean', column(allProducts, 'active')],
+  })
+  const products = allProducts.filter((p) => p.active)
 
-  const slots = []
-  for (const s of slotTimes(today)) {
-    const { rows } = await client.query(
-      'INSERT INTO pickup_slots (starts_at, ends_at, capacity) VALUES ($1, $2, $3) RETURNING id',
-      [s.startsAt, s.endsAt, OPENING.capacity],
-    )
-    slots.push({ ...s, id: rows[0].id })
-  }
+  const slots = slotTimes(today).map((s, i) => ({ ...s, id: i + 1 }))
+  await insertMany(client, 'pickup_slots', {
+    id: ['int', column(slots, 'id')],
+    starts_at: ['timestamptz', column(slots, 'startsAt')],
+    ends_at: ['timestamptz', column(slots, 'endsAt')],
+    capacity: ['int', slots.map(() => OPENING.capacity)],
+  })
 
   // Sample customers and orders, so the admin page has history to show.
-  const users = []
-  for (const name of SAMPLE_NAMES) {
-    const { rows } = await client.query(
-      "INSERT INTO users (role, display_name) VALUES ('customer', $1) RETURNING id", [name],
-    )
-    users.push({ id: rows[0].id, name })
-  }
-  await client.query("INSERT INTO users (role, display_name) VALUES ('admin', 'Demo manager')")
+  const users = SAMPLE_NAMES.map((name, i) => ({ id: i + 1, name, role: 'customer' }))
+  const people = [...users, { id: users.length + 1, name: 'Demo manager', role: 'admin' }]
+  await insertMany(client, 'users', {
+    id: ['int', column(people, 'id')],
+    role: ['text', column(people, 'role')],
+    display_name: ['text', column(people, 'name')],
+  })
 
   const rand = random(42)
   const pick = (list) => list[Math.floor(rand() * list.length)]
   // Units already promised per product per day, so samples never break a daily limit.
   const sold = new Map()
   const soldKey = (date, product) => `${date}:${product.id}`
+  const orders = []
+  const items = []
 
   for (const slot of slots) {
     // Past slots are busy; the next couple of days have a few orders already.
     const past = slot.startsAt < now
     if (!past && slot.date > addDays(today, 2)) continue
-    const orders = Math.floor(rand() * (past ? 3 : 2))
-    for (let n = 0; n < orders; n++) {
+    const count = Math.floor(rand() * (past ? 3 : 2))
+    for (let n = 0; n < count; n++) {
       const user = pick(users)
       const lines = new Map()
-      const count = 1 + Math.floor(rand() * 3)
-      for (let i = 0; i < count; i++) {
+      const lineCount = 1 + Math.floor(rand() * 3)
+      for (let i = 0; i < lineCount; i++) {
         const product = pick(products)
         const qty = product.daily_limit <= 6 ? 1 : 1 + Math.floor(rand() * 3)
         const key = soldKey(slot.date, product)
@@ -120,22 +150,39 @@ export async function seed(client, now = new Date()) {
         lines.set(product, (lines.get(product) ?? 0) + qty)
       }
       if (lines.size === 0) continue
-      const status = past ? 'collected' : slot.date === today ? 'ready' : 'paid'
       const createdAt = new Date(slot.startsAt.getTime() - (20 + rand() * 30) * 3600_000)
       // Sample orders pay what the order would have cost when it was placed.
       const priceOf = (p) => priced(p, createdAt).price_cents
-      const total = [...lines].reduce((sum, [p, qty]) => sum + priceOf(p) * qty, 0)
-      const { rows } = await client.query(
-        `INSERT INTO orders (user_id, slot_id, pickup_date, status, customer_name, total_cents, created_at, paid_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id`,
-        [user.id, slot.id, slot.date, status, user.name, total, createdAt],
-      )
-      for (const [p, qty] of lines) {
-        await client.query(
-          'INSERT INTO order_items (order_id, product_id, quantity, unit_price_cents) VALUES ($1, $2, $3, $4)',
-          [rows[0].id, p.id, qty, priceOf(p)],
-        )
+      const order = {
+        id: orders.length + 1,
+        user_id: user.id,
+        slot_id: slot.id,
+        pickup_date: slot.date,
+        status: past ? 'collected' : slot.date === today ? 'ready' : 'paid',
+        customer_name: user.name,
+        total_cents: [...lines].reduce((sum, [p, qty]) => sum + priceOf(p) * qty, 0),
+        created_at: createdAt,
       }
+      orders.push(order)
+      for (const [p, qty] of lines) items.push({ order_id: order.id, product_id: p.id, quantity: qty, unit_price_cents: priceOf(p) })
     }
   }
+
+  await insertMany(client, 'orders', {
+    id: ['int', column(orders, 'id')],
+    user_id: ['int', column(orders, 'user_id')],
+    slot_id: ['int', column(orders, 'slot_id')],
+    pickup_date: ['date', column(orders, 'pickup_date')],
+    status: ['text', column(orders, 'status')],
+    customer_name: ['text', column(orders, 'customer_name')],
+    total_cents: ['int', column(orders, 'total_cents')],
+    created_at: ['timestamptz', column(orders, 'created_at')],
+    paid_at: ['timestamptz', column(orders, 'created_at')],
+  })
+  await insertMany(client, 'order_items', {
+    order_id: ['int', column(items, 'order_id')],
+    product_id: ['int', column(items, 'product_id')],
+    quantity: ['int', column(items, 'quantity')],
+    unit_price_cents: ['int', column(items, 'unit_price_cents')],
+  })
 }

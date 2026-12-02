@@ -1,3 +1,6 @@
 node_modules
+# Every env file holds secrets, except the template.
 .env
+.env.*
+!.env.example
 .vercel
