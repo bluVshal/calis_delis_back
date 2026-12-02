@@ -1,0 +1,25 @@
+{
+  "name": "calis-delice-api",
+  "private": true,
+  "version": "0.1.0",
+  "description": "API for Calis Delice International, a demo bakery that takes pre-orders for pickup.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node --watch --env-file=.env src/server.js",
+    "start": "node src/server.js",
+    "db:reset": "node --env-file=.env scripts/reset-db.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1",
+    "stripe": "^23.2.0"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
+  "functions": { "api/index.js": { "includeFiles": "db/**" } },
+  "crons": [{ "path": "/api/cron/reset", "schedule": "0 20 * * *" }]
+}
