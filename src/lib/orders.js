@@ -1,5 +1,5 @@
 import { query, transaction } from '../db.js'
-import { parseCart, stockProblems } from './cart.js'
+import { parseCart, parseRequestId, sameLines, stockProblems } from './cart.js'
 import { HttpError } from './errors.js'
 import { priced } from './promotions.js'
 import { localDate } from './time.js'
@@ -37,18 +37,48 @@ export async function upcomingSlots() {
 }
 
 /**
+ * The order already saved for this request id, or null. Refuses if that order
+ * is different: the customer changed something after the first try was saved.
+ */
+async function savedOrder(client, userId, requestId, { lines, slotId, note }) {
+  const { rows: [order] } = await client.query(
+    `SELECT id, slot_id, note FROM orders WHERE user_id = $1 AND request_id = $2 AND status <> 'cancelled'`,
+    [userId, requestId],
+  )
+  if (!order) return null
+  const { rows: saved } = await client.query(
+    'SELECT product_id AS "productId", quantity FROM order_items WHERE order_id = $1 ORDER BY product_id', [order.id],
+  )
+  if (order.slot_id !== slotId || order.note !== note || !sameLines(saved, lines)) {
+    throw new HttpError(409, 'Your first order was already saved. Please check it before placing another.', { savedOrderId: order.id })
+  }
+  return order.id
+}
+
+/**
  * Creates a pending order, holding the slot and stock for HOLD_MINUTES.
  *
  * Two people can try to take the last slot or the last cake at the same moment.
  * Locking the slot row, then each product row in id order, makes those
  * checkouts wait for each other, so the second one sees the first one's order
  * and is refused instead of overbooking.
+ *
+ * Safe to retry: the same `requestId` returns the order it already created.
  */
-export async function createOrder(user, { items, slotId, note }) {
+export async function createOrder(user, { items, slotId, note, requestId: rawRequestId }) {
+  const requestId = parseRequestId(rawRequestId)
   const lines = parseCart(items)
   const cleanNote = typeof note === 'string' ? note.trim().slice(0, 300) || null : null
 
   return transaction(async (client) => {
+    if (requestId) {
+      // The same order may arrive twice at once. The second copy waits here,
+      // then finds the first one saved.
+      await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [user.id])
+      const saved = await savedOrder(client, user.id, requestId, { lines, slotId: Number(slotId), note: cleanNote })
+      if (saved) return saved
+    }
+
     const { rows: [slot] } = await client.query(
       'SELECT id, starts_at, capacity FROM pickup_slots WHERE id = $1 FOR UPDATE', [Number(slotId)],
     )
@@ -84,9 +114,9 @@ export async function createOrder(user, { items, slotId, note }) {
     const total = lines.reduce((sum, l) => sum + priceOf.get(l.productId) * l.quantity, 0)
 
     const { rows: [order] } = await client.query(
-      `INSERT INTO orders (user_id, slot_id, pickup_date, customer_name, note, total_cents, hold_until)
-       VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(mins => $7)) RETURNING id`,
-      [user.id, slot.id, pickupDate, user.display_name, cleanNote, total, HOLD_MINUTES],
+      `INSERT INTO orders (user_id, slot_id, pickup_date, customer_name, note, total_cents, request_id, hold_until)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(mins => $8)) RETURNING id`,
+      [user.id, slot.id, pickupDate, user.display_name, cleanNote, total, requestId, HOLD_MINUTES],
     )
     for (const l of lines) {
       await client.query(

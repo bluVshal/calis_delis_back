@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseCart, stockProblems } from '../src/lib/cart.js'
+import { parseCart, parseRequestId, sameLines, stockProblems } from '../src/lib/cart.js'
 
 test('merges repeated products and sorts by id', () => {
   const lines = parseCart([
@@ -32,4 +32,19 @@ test('reports items that do not fit the day’s stock', () => {
   assert.deepEqual(problems.map((p) => p.productId), [2, 3, 9])
   assert.match(problems[0].message, /Only 1 Coconut cake left/)
   assert.match(problems[1].message, /sold out/)
+})
+
+test('an order id is optional, but must look like one', () => {
+  assert.equal(parseRequestId(undefined), null)
+  assert.equal(parseRequestId('0123456789abcdef'), '0123456789abcdef')
+  for (const bad of ['short', 'x'.repeat(65), 'has spaces in the id', 1234567890123456, {}]) {
+    assert.throws(() => parseRequestId(bad), { status: 400 })
+  }
+})
+
+test('two baskets match only with the same items and quantities', () => {
+  const a = [{ productId: 1, quantity: 2 }, { productId: 4, quantity: 1 }]
+  assert.ok(sameLines(a, structuredClone(a)))
+  assert.ok(!sameLines(a, a.slice(0, 1)))
+  assert.ok(!sameLines(a, [{ productId: 1, quantity: 3 }, a[1]]))
 })

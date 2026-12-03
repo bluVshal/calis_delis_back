@@ -31,7 +31,10 @@ All times are Mauritius time.
 
 ```mermaid
 flowchart TD
-    A[Customer picks items and a pickup time] --> B[Server locks the pickup time]
+    A[Customer picks items and a pickup time] --> S{Is this order already saved?}
+    S -- Yes, the same --> T[Send back the first order]
+    S -- Yes, but changed --> X
+    S -- No --> B[Server locks the pickup time]
     B --> C[Server locks the items]
     C --> D{Is there enough notice?}
     D -- No --> X[Refuse and say why]
@@ -79,7 +82,21 @@ These results were recorded on 3 December 2026, on a test computer. The pickup t
 | 10 customers want the same empty pickup time (4 places) | 4 | 6 |
 | 6 customers want the last 4 chocolate cakes, at different times that day | 4 | 2 |
 
+### 4. The connection drops
+
+The order was saved, but the website did not get the answer. The customer then tried again.
+
+| The customer | Result |
+|---|---|
+| Sends the same order again | One order saved |
+| Reloads the page, then sends it again | One order saved |
+| Picks another time, then sends it | "Your first order was already saved. Please check it before placing another." |
+
 ## Why it works this way
+
+**Why does each order have an id?** The website makes the id. If the same id arrives again, the server knows it is the same order.
+
+**Why does the id stay after a reload?** Many people reload the page when something fails. The browser keeps the id until the server gives a clear answer.
 
 **Why use locks?** Two customers may both see one cake left and order it together. Without a lock, the cake is sold twice. With it, the second order waits, then sees that the cake is gone.
 
@@ -135,11 +152,13 @@ The server does not start with a real Stripe key, so it can never take real mone
 |---|---|
 | 10 customers, 4 places, same moment | 4 accepted |
 | 6 customers, 4 cakes, same moment | 4 accepted |
+| Same order sent 8 times at once | Saved once |
+| Connection dropped, then tried again | Saved once |
 | Too many of an item | Refused |
 | Too little notice | Refused |
 | Offer prices in an order | Correct |
 
-`npm test` runs 10 tests of the basket, offers and times. The tests in the table need a running server and are not in this project.
+`npm test` runs 12 tests of the basket, offers and times. The tests in the table need a running server and are not in this project.
 
 ## Where the code is
 
@@ -171,7 +190,7 @@ Changes in `seed.js` appear after the next reset. To reset your own computer now
 
 ## Known limits
 
-- If the connection stops while an order is being sent, sending it again can create a second order.
+- If the connection drops, then the customer clears the browser's data or signs in as a new guest, trying again can create a second order.
 - Anyone can open the manager's page. A real bakery needs staff logins.
 - The manager cannot mark an order as ready or collected.
 - Online payment is pretend.

@@ -49,6 +49,8 @@ CREATE TABLE orders (
   customer_name     text NOT NULL,
   note              text,
   total_cents       integer NOT NULL,
+  -- Chosen by the website for each order, so sending it again can't save it twice.
+  request_id        text,
   stripe_session_id text UNIQUE,
   -- A pending order holds its slot and stock until this time. After that it
   -- stops counting, even if Stripe hasn't told us the session expired yet.
@@ -58,6 +60,8 @@ CREATE TABLE orders (
 );
 
 CREATE INDEX orders_user_idx ON orders (user_id, created_at DESC);
+-- A cancelled order frees its request id, so the customer can try again.
+CREATE UNIQUE INDEX orders_request_idx ON orders (user_id, request_id) WHERE status <> 'cancelled';
 CREATE INDEX orders_slot_idx ON orders (slot_id);
 CREATE INDEX orders_pickup_date_idx ON orders (pickup_date);
 

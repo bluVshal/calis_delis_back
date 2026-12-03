@@ -27,6 +27,22 @@ export function parseCart(items) {
 }
 
 /**
+ * Checks the id the website gives each order. It is optional, so a page opened
+ * before ids existed can still place an order.
+ */
+export function parseRequestId(value) {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || !/^[A-Za-z0-9-]{16,64}$/.test(value)) {
+    throw new HttpError(400, 'Something went wrong. Please try again.')
+  }
+  return value
+}
+
+/** Whether two baskets ask for the same thing. Both are sorted by product id. */
+export const sameLines = (a, b) => a.length === b.length
+  && a.every((line, i) => line.productId === b[i].productId && line.quantity === b[i].quantity)
+
+/**
  * Works out which lines don't fit the day's remaining stock.
  * `products` are rows with id, name and remaining; returns one message per problem.
  */

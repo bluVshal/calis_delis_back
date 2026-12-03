@@ -44,6 +44,10 @@ session lasts (30 minutes) plus a 5-minute margin. Expired holds simply stop
 counting, so no clean-up job is needed. If the customer cancels, the hold is
 released straight away.
 
+**Trying again is safe.** The website gives each order an id. If the connection
+drops and the customer sends it again, the first order is returned instead of
+a second one being created.
+
 ## Other rules it enforces
 
 - **Notice.** Bread and pastries can be ordered for the next morning.

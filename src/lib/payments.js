@@ -13,14 +13,31 @@ const stripe = key ? new Stripe(key) : null
 /** 'stripe' when a test key is set, otherwise 'simulated' (orders are marked paid straight away). */
 export const paymentMode = stripe ? 'stripe' : 'simulated'
 
-/** Starts payment for a pending order. Returns the URL to send the visitor to. */
+/**
+ * Starts payment for a pending order. Returns the URL to send the visitor to.
+ * Safe to repeat: an order that is already being paid gives back the same payment page.
+ */
 export async function startCheckout(orderId) {
   const order = await getOrder(orderId)
   const clientUrl = process.env.CLIENT_URL ?? 'http://localhost:5180'
 
+  const orderUrl = `${clientUrl}/orders/${order.id}?paid=1`
+
+  if (order.status !== 'pending') return orderUrl
   if (!stripe) {
     await markPaid(order.id)
-    return `${clientUrl}/orders/${order.id}?paid=1`
+    return orderUrl
+  }
+
+  if (order.stripe_session_id) {
+    const session = await stripe.checkout.sessions.retrieve(order.stripe_session_id)
+    if (session.status === 'open') return session.url
+    if (session.payment_status === 'paid') {
+      await markPaid(order.id)
+      return orderUrl
+    }
+    await cancelPending(order.id)
+    throw new HttpError(502, 'Payment could not be started. Please try again.')
   }
 
   try {
@@ -35,10 +52,13 @@ export async function startCheckout(orderId) {
         },
       })),
       metadata: { order_id: String(order.id) },
-      success_url: `${clientUrl}/orders/${order.id}?paid=1`,
+      success_url: orderUrl,
       cancel_url: `${clientUrl}/checkout?cancelled=${order.id}`,
-      expires_at: Math.floor(Date.now() / 1000) + HOLD_MINUTES * 60 + 60,
+      expires_at: Math.floor(order.created_at.getTime() / 1000) + HOLD_MINUTES * 60 + 60,
       custom_text: { submit: { message: 'Demo store: use the test card 4242 4242 4242 4242. No real payment is taken.' } },
+    }, {
+      // Two copies of the same request get the same payment page.
+      idempotencyKey: `order-${order.id}-${order.created_at.getTime()}`,
     })
     // Hold a little past the session's expiry, so a payment made in the last
     // second can't find its slot already given to someone else.
