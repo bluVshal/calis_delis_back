@@ -1,8 +1,9 @@
 # Calis Delice International: API
 
 The back end of a demo bakery that takes pre-orders for pickup. Customers
-choose items, a pickup day and a half-hour window, then pay with a Stripe
-test card.
+choose items, a pickup day and a half-hour window, then pay. Payment is
+simulated in the live demo; with a Stripe test key, the code uses Stripe's
+test checkout.
 
 **This is a portfolio project.** The bakery is fictional, nothing is for sale,
 no real payment is ever taken, and the database is rebuilt every night.
@@ -14,6 +15,8 @@ https://calis-delis-back.vercel.app, for example
 
 This repository is the Node.js API. The React front end lives in
 [calis_delis_front](https://github.com/bluVshal/calis_delis_front).
+
+**[Read how it works](docs/HOW-IT-WORKS.md)**, with a diagram and a real example.
 
 ## The interesting problem: don't overbook
 
@@ -61,8 +64,8 @@ released straight away.
 - **No real accounts.** "Continue as a demo guest" creates a throwaway user,
   so visitors never see each other's orders and never type real details.
 - **Stripe test mode only.** The server refuses to start with a live key.
-  Without any key, orders are marked paid straight away, which is handy for
-  local development.
+  Without any key, orders are marked paid straight away. The live demo runs
+  this way.
 - **No emails sent.** The confirmation email is shown on the order page.
 - **Read-only manager.** The demo manager can view pickups, stock and sales,
   but can't change anything or place orders.
