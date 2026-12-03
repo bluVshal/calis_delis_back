@@ -7,9 +7,10 @@ test card.
 **This is a portfolio project.** The bakery is fictional, nothing is for sale,
 no real payment is ever taken, and the database is rebuilt every night.
 
-<!-- Add the live link here once the site is deployed:
-**Live demo:** https://…
--->
+**Live demo:** https://calis-delis.vercel.app (the API itself runs at
+https://calis-delis-back.vercel.app, for example
+[/api/health](https://calis-delis-back.vercel.app/api/health) and
+[/api/products](https://calis-delis-back.vercel.app/api/products))
 
 This repository is the Node.js API. The React front end lives in
 [calis_delis_front](https://github.com/bluVshal/calis_delis_front).
